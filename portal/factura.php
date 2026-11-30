@@ -27,7 +27,7 @@ site_header('facturas', $access, $user);
   <div class="intro">
     <div><p class="eyebrow">FACTURA · <?= e(strtoupper($inv['company'])) ?></p>
       <h1>Factura <?= e(invoice_label($inv)) ?></h1>
-      <p><?= e(date_es($inv['date'])) ?> · Cliente <?= (int) $inv['customer_code'] ?><?= $inv['name'] ? ' · ' . e($inv['name']) : '' ?></p></div>
+      <p><?= e(date_es($inv['date'])) ?> · Cliente <?= (int) $inv['customer_code'] ?><?= $inv['name'] ? ' · ' . e($inv['name']) : '' ?><?= $inv['payment'] ? ' · ' . e($inv['payment']) : '' ?></p></div>
     <div class="invoice-actions"><button type="button" class="btn btn-outline" onclick="window.print()">Imprimir</button><a class="btn btn-outline" href="<?= e($back) ?>">Volver</a></div>
   </div>
   <section class="customer-panel customer-tariff invoices">

@@ -4,13 +4,13 @@ Lee tfactures.DBF (cabeceras) y tlinfac.DBF (líneas) de cada empresa y escribe 
 pequeños comprimidos, FACTURAS_WEB.csv.gz y LINFAC_WEB.csv.gz, que sync_web.ps1 sube al portal.
 Solo lee las DBF del ERP: no escribe nada en las carpetas DADES.
 
-Uso:  python export_facturas.py <carpeta_salida> [--force]
-Sale con código 0 y escribe "SIN CAMBIOS" si ninguna tabla de facturas ha cambiado desde la última vez.
+Uso:  python export_facturas.py <carpeta_salida>
+El gzip es determinista (sin fecha ni nombre): si las facturas no cambian, el fichero es idéntico byte a
+byte y sync_web.ps1 no lo vuelve a subir. Sale con código distinto de 0 si algo falla.
 """
 import csv
 import datetime as dt
 import gzip
-import json
 import os
 import re
 import struct
@@ -105,6 +105,14 @@ def nif_map(dades):
     return {int(r["CODI"]): norm_nif(r["NIF"]) for r in rows if r["CODI"]}
 
 
+def payment_names(dades):
+    """Código de forma de pago -> descripción, de TFORMAPAGO.DBF (si existe)."""
+    path = find(dades, "TFORMAPAGO.DBF")
+    if not path:
+        return {}
+    return {r["CODI"].strip(): r["DESCRIPCIO"].strip() for r in read_dbf(path, ["CODI", "DESCRIPCIO"]) if r["CODI"].strip()}
+
+
 def find(folder, name):
     try:
         for entry in os.listdir(folder):
@@ -124,26 +132,12 @@ def main():
         print(__doc__)
         return 2
     outdir = sys.argv[1]
-    force = "--force" in sys.argv
     os.makedirs(outdir, exist_ok=True)
-
-    sources = {}
     for folder in EMPRESAS:
         dades = os.path.join(BASE, folder, "DADES")
         for t in ("TFACTURES.DBF", "TLINFAC.DBF"):
-            p = find(dades, t)
-            if not p:
+            if not find(dades, t):
                 raise RuntimeError(f"No se encuentra {t} en {dades}")
-            sources[p] = os.path.getmtime(p)
-    state_file = os.path.join(outdir, "facturas_estado.json")
-    try:
-        with open(state_file, encoding="utf-8") as fh:
-            previous = json.load(fh)
-    except (OSError, ValueError):
-        previous = {}
-    if not force and previous == {k: v for k, v in sources.items()}:
-        print("SIN CAMBIOS")
-        return 0
 
     first_year = dt.date.today().year - ANYS + 1
     today = dt.date.today()
@@ -157,6 +151,7 @@ def main():
     for folder, (label, shared_codes) in EMPRESAS.items():
         dades = os.path.join(BASE, folder, "DADES")
         own_nifs = {} if shared_codes else nif_map(dades)
+        payments = payment_names(dades)
         keep = lambda r: (r["EXERCICI"] >= first_year and r["SERIE"].strip().upper() in SERIES_VISIBLES)
         heads = read_dbf(find(dades, "TFACTURES.DBF"), HEAD_FIELDS, keep)
         keys = {}
@@ -173,7 +168,8 @@ def main():
             keys[key] = True
             heads_out.append([label, key[0], key[1], key[2], h["DATAFAC"].isoformat(), client, h["RAZON"].strip(),
                               fmt(h["BASEIMPON"]), fmt(h["IVA"], 1), fmt(h["CUOTAIVA"]), fmt(h["REC"], 1),
-                              fmt(h["IMPREC"]), fmt(total), h["FORMAPAGO"].strip()])
+                              fmt(h["IMPREC"]), fmt(total),
+                              payments.get(h["FORMAPAGO"].strip(), h["FORMAPAGO"].strip())])
         lines = read_dbf(find(dades, "TLINFAC.DBF"), LINE_FIELDS, keep)
         for ln in lines:
             key = (ln["SERIE"].strip(), int(ln["EXERCICI"]), int(ln["FACTURA"]))
@@ -190,18 +186,19 @@ def main():
     write_gz(os.path.join(outdir, "LINFAC_WEB.csv.gz"),
              ["empresa", "serie", "ejercicio", "numero", "linea", "articulo", "descripcion", "cantidad", "precio",
               "dto", "dto2", "dto3", "importe"], lines_out)
-    with open(state_file, "w", encoding="utf-8") as fh:
-        json.dump(sources, fh)
     print(f"OK {len(heads_out)} facturas, {len(lines_out)} lineas (desde {first_year})")
     return 0
 
 
 def write_gz(path, header, rows):
+    import io
+    text = io.StringIO(newline="")
+    w = csv.writer(text, delimiter=";", lineterminator="\n")
+    w.writerow(header)
+    w.writerows(rows)
     tmp = path + ".tmp"
-    with gzip.open(tmp, "wt", encoding="utf-8", newline="") as fh:
-        w = csv.writer(fh, delimiter=";")
-        w.writerow(header)
-        w.writerows(rows)
+    with open(tmp, "wb") as raw, gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0) as gz:
+        gz.write(text.getvalue().encode("utf-8"))
     os.replace(tmp, path)
 
 
