@@ -12,7 +12,7 @@ function page_start(string $title): void
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title><?= e($title) ?></title>
 <link rel="icon" href="img/favicon.svg">
-<link rel="stylesheet" href="assets/portal.css?v=5">
+<link rel="stylesheet" href="assets/portal.css?v=6">
 </head>
 <body>
 <?php
@@ -36,6 +36,7 @@ function site_header(string $active, array $access, array $user): void
   <nav class="nav">
     <a class="<?= $active === 'catalogo' ? 'active' : '' ?>" href="index.php<?= e($query) ?>">Catálogo</a>
     <a class="<?= $active === 'tarifa' ? 'active' : '' ?>" href="tarifa.php<?= e($query) ?>">Mi tarifa</a>
+    <a class="<?= $active === 'facturas' ? 'active' : '' ?>" href="facturas.php<?= e($query) ?>"><?= $access['admin'] && !$access['preview'] ? 'Facturas' : 'Mis facturas' ?></a>
     <?php if ($access['admin']): ?><a class="<?= $active === 'admin' ? 'active' : '' ?>" href="admin.php">Administración</a><?php endif ?>
   </nav>
   <div class="header-right">

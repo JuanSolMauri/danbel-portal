@@ -5,6 +5,7 @@
 declare(strict_types=1);
 require __DIR__ . '/app/bootstrap.php';
 require __DIR__ . '/app/import.php';
+require __DIR__ . '/app/invoices.php';
 
 // Protección: solo accesible con el install_token de config.php.
 $token = (string) ($_REQUEST['token'] ?? '');
@@ -51,4 +52,14 @@ try {
     echo "OK [$ts] {$r['families']} familias, {$r['products']} artículos, {$r['customers']} clientes con descuento{$stockMsg}.\n";
 } catch (Throwable $e) {
     echo 'ERROR: ' . $e->getMessage() . "\n";
+}
+
+// Facturas (FACTURAS_WEB.csv.gz y LINFAC_WEB.csv.gz): solo se reimportan si los ficheros han cambiado.
+try {
+    $msg = import_invoices_if_changed(db(), $dataDir, isset($_REQUEST['facturas']));
+    if ($msg !== null) {
+        echo 'OK [' . date('Y-m-d H:i:s') . "] $msg\n";
+    }
+} catch (Throwable $e) {
+    echo 'ERROR facturas: ' . $e->getMessage() . "\n";
 }
