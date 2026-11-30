@@ -43,10 +43,12 @@ function site_header(string $active, array $access, array $user): void
     <span class="sample-tag">Catálogo privado</span>
     <span class="account"><?= e($account) ?></span>
     <?php if ($access['customer'] !== null): ?><button type="button" class="btn btn-outline btn-sm" data-open="customer-data">Datos Cliente</button><?php endif ?>
+    <button type="button" class="btn btn-outline btn-sm" id="excel-download" hidden title="Descargar en Excel lo que se ve en esta página">Descargar Excel</button>
     <a class="btn btn-outline btn-sm" href="cambiar-clave.php">Contraseña</a>
     <form action="logout.php" method="post"><?= csrf_field() ?><button type="submit" class="btn btn-outline btn-sm">Salir</button></form>
   </div>
 </header>
+<script src="assets/excel.js?v=1" defer></script>
 <?php
     if ($access['customer'] !== null) {
         customer_data_dialog($access['customer']);
