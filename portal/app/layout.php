@@ -52,11 +52,11 @@ function site_header(string $active, array $access, array $user): void
     }
 }
 
-/** Ventana "Datos Cliente": ficha del cliente (TCLIENT del ERP) y sus descuentos por familia. */
+/** Ventana "Datos Cliente": ficha del cliente (TCLIENT del ERP) y sus descuentos por familia (solo familias activas, igual que el catálogo). */
 function customer_data_dialog(string $customer): void
 {
     $c = customer_record($customer);
-    $stmt = db()->prepare('SELECT COALESCE(f.name, d.family) AS name, d.dto FROM discounts d JOIN families f ON f.code = d.family WHERE d.customer_code = ? AND d.dto > 0 ORDER BY f.name');
+    $stmt = db()->prepare('SELECT COALESCE(f.name, d.family) AS name, d.dto FROM discounts d JOIN families f ON f.code = d.family WHERE d.customer_code = ? AND d.dto > 0 AND EXISTS (SELECT 1 FROM products p WHERE p.family = f.code AND p.obsolete = 0) ORDER BY f.name');
     $stmt->execute([(int) $customer]);
     $families = $stmt->fetchAll();
     $value = fn ($v) => $v === null || $v === '' ? '<span class="muted">—</span>' : e((string) $v);
