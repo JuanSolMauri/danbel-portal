@@ -367,6 +367,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $parts[] = count($errors) . ' error' . (count($errors) !== 1 ? 'es' : '');
             }
             $message = $parts ? implode('; ', $parts) . '.' : 'El ZIP no contenía imágenes (jpg, png o webp).';
+        } elseif ($action === 'save_order_mail') {
+            $bad = [];
+            $extra = (string) ($_POST['order_notify'] ?? '');
+            $extraOk = parse_emails($extra);
+            if (trim($extra) !== '' && count($extraOk) !== count(array_filter(preg_split('/[\s,;]+/', $extra) ?: []))) {
+                $bad[] = 'copia de todos los pedidos';
+            }
+            save_setting('order_notify', implode(', ', $extraOk));
+            $save = db()->prepare('INSERT INTO sales_reps (code, email) VALUES (?, ?) ON DUPLICATE KEY UPDATE email = VALUES(email)');
+            foreach ((array) ($_POST['rep'] ?? []) as $code => $raw) {
+                $raw = (string) $raw;
+                $ok = parse_emails($raw);
+                if (trim($raw) !== '' && !$ok) {
+                    $bad[] = 'comercial ' . $code;
+                }
+                $save->execute([substr((string) $code, 0, 10), $ok ? implode(', ', $ok) : null]);
+            }
+            if ($bad) {
+                throw new RuntimeException('Guardado, pero se han descartado emails no válidos en: ' . implode(', ', $bad) . '.');
+            }
+            $message = 'Destinatarios de los pedidos guardados.';
         } elseif ($action === 'delete_user') {
             $id = (int) ($_POST['id'] ?? 0);
             if ($id === (int) $user['id']) {
@@ -379,6 +400,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $error = $e instanceof RuntimeException ? $e->getMessage() : 'Error: ' . $e->getMessage();
     }
 }
+
+// Comerciales de las fichas de cliente (COMER de TCLIENT) con el nombre más usado y su email.
+$reps = [];
+foreach (db()->query("SELECT sales_rep_code AS code, COALESCE(sales_rep, '') AS name, COUNT(*) AS n FROM customers
+    WHERE sales_rep_code IS NOT NULL AND sales_rep_code <> '' GROUP BY sales_rep_code, sales_rep ORDER BY n DESC") as $r) {
+    $code = (string) $r['code'];
+    $reps[$code] ??= ['code' => $code, 'name' => '', 'customers' => 0, 'email' => ''];
+    $reps[$code]['customers'] += (int) $r['n'];
+    if ($reps[$code]['name'] === '' && $r['name'] !== '') {
+        $reps[$code]['name'] = $r['name'];
+    }
+}
+foreach (db()->query('SELECT code, email FROM sales_reps') as $r) {
+    if (isset($reps[$r['code']])) {
+        $reps[$r['code']]['email'] = (string) $r['email'];
+    }
+}
+uasort($reps, fn($a, $b) => [$a['email'] === '', -$a['customers']] <=> [$b['email'] === '', -$b['customers']]);
+$orderNotify = setting('order_notify');
 
 $lastImport = db()->query('SELECT * FROM imports ORDER BY id DESC LIMIT 1')->fetch();
 $users = db()->query('SELECT u.id, u.login, u.role, u.customer_code, u.created_at, u.last_login, u.must_change, c.blocked
@@ -449,6 +489,27 @@ site_header('admin', $access, $user);
       <?= csrf_field() ?><input type="hidden" name="action" value="upload_photos">
       <input type="file" name="fotos" accept=".zip" required>
       <button type="submit" class="btn">Subir fotos</button>
+    </form>
+  </section>
+
+  <section class="customer-panel admin-panel">
+    <h2>Avisos de pedido</h2>
+    <p>Cuando un cliente envía un pedido, llega a <?= e((string) config('order_email', '') ?: 'la dirección de pedidos de config.php') ?>, al <strong>comercial del cliente</strong> (campo COMER de su ficha) y a los emails de «Copia de todos los pedidos». El email incluye el stock actual de cada línea y el nivel de servicio.
+      Puedes poner varios emails separados por comas. Si un comercial no tiene email, su pedido llega igualmente a los demás.</p>
+    <form method="post" class="admin-form admin-user-form" style="display:grid">
+      <?= csrf_field() ?><input type="hidden" name="action" value="save_order_mail">
+      <label>Copia de todos los pedidos<input class="input" name="order_notify" value="<?= e($orderNotify) ?>" placeholder="yolanda@danbel.es"></label>
+      <div class="customer-tariff-table"><table class="admin-users">
+        <thead><tr><th>Código</th><th>Comercial</th><th>Clientes</th><th>Email</th></tr></thead>
+        <tbody>
+        <?php foreach ($reps as $r): ?>
+          <tr><td><?= e($r['code']) ?></td><td><?= e($r['name'] ?: '—') ?></td><td><?= (int) $r['customers'] ?></td>
+            <td><input class="input" type="text" name="rep[<?= e($r['code']) ?>]" value="<?= e($r['email']) ?>" placeholder="email del comercial"></td></tr>
+        <?php endforeach ?>
+        <?php if (!$reps): ?><tr><td colspan="4">No hay comerciales: vuelve a importar TCLIENT.DBF para cargarlos.</td></tr><?php endif ?>
+        </tbody>
+      </table></div>
+      <button type="submit" class="btn">Guardar destinatarios</button>
     </form>
   </section>
 
