@@ -105,8 +105,8 @@ site_header('catalogo', $access, $user);
             <?php
             foreach ($catalog['sections'] as $section):
             ?>
-            <div class="sergio-section">
-              <div class="sergio-section-heading"><h3><?= e($section['name']) ?></h3><span><?= count($section['codes']) ?> referencias</span></div>
+            <div class="sergio-section<?= !empty($section['novelty']) ? ' is-novelty' : '' ?>">
+              <div class="sergio-section-heading"><h3><?php if (!empty($section['novelty'])): ?><span class="novelty-badge">NOVEDAD</span> <?php endif; ?><?= e($section['name']) ?></h3><span><?= count($section['codes']) ?> referencias</span></div>
               <div class="sergio-section-content">
                 <div class="order-table-scroll">
                   <table class="order-table">
