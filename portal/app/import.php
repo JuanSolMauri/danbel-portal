@@ -14,7 +14,9 @@ function find_erp_tables(string $dir): array
     $found = [];
     foreach (scandir($dir) ?: [] as $entry) {
         foreach (ERP_TABLES + ERP_OPTIONAL_TABLES as $key => $name) {
-            if (strtoupper($entry) === $name) {
+            // Si hay dos ficheros con el mismo nombre (p. ej. TMATPR.DBF y tmatpr.DBF), se usa el más reciente.
+            if (strtoupper($entry) === $name
+                && (!isset($found[$key]) || filemtime($dir . '/' . $entry) > filemtime($found[$key]))) {
                 $found[$key] = $dir . '/' . $entry;
             }
         }
