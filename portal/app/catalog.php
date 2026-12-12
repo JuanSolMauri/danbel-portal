@@ -191,5 +191,21 @@ function family_catalog(string $family, float $discount): array
     }
     unset($section);
 
+    // Subfamilias de NOVEDAD: si el nombre de la subfamilia (TSUBFAM.DESCRIPCIO) contiene
+    // "Novedad" / "Novedades" / "Novetat", la sección entera sube al principio y se destaca en un recuadro.
+    $isNovelty = static fn (?string $name): bool => $name !== null && preg_match('/nove(dad|tat)/iu', $name) === 1;
+    $novelties = [];
+    $others = [];
+    foreach ($sections as $section) {
+        $section['novelty'] = $isNovelty($section['name'])
+            || (bool) array_filter($section['codes'], fn ($c) => $isNovelty($products[$c]['line']));
+        if ($section['novelty']) {
+            $novelties[] = $section;
+        } else {
+            $others[] = $section;
+        }
+    }
+    $sections = array_merge($novelties, $others);
+
     return ['logo' => $brand['logo'], 'products' => $products, 'sections' => $sections];
 }
