@@ -395,11 +395,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 // Comerciales de las fichas de cliente (COMER de TCLIENT) con el nombre más usado y su email.
+// Si se ha importado TCOMER.DBF, solo salen los que están en la ficha de comerciales del ERP,
+// con su nombre de TCOMER y, si aún no tienen email en la web, el email del ERP ya puesto.
+$erpReps = [];
+foreach (db()->query('SELECT code, name, email, active FROM erp_reps') as $r) {
+    $erpReps[(string) $r['code']] = $r;
+}
 $reps = [];
 foreach (db()->query("SELECT sales_rep_code AS code, COALESCE(sales_rep, '') AS name, COUNT(*) AS n FROM customers
     WHERE sales_rep_code IS NOT NULL AND sales_rep_code <> '' GROUP BY sales_rep_code, sales_rep ORDER BY n DESC") as $r) {
     $code = (string) $r['code'];
-    $reps[$code] ??= ['code' => $code, 'name' => '', 'customers' => 0, 'email' => ''];
+    if ($erpReps && !isset($erpReps[$code])) {
+        continue;
+    }
+    $reps[$code] ??= ['code' => $code, 'name' => (string) ($erpReps[$code]['name'] ?? ''), 'customers' => 0, 'email' => '',
+        'erp_email' => (string) ($erpReps[$code]['email'] ?? ''), 'active' => (bool) ($erpReps[$code]['active'] ?? true)];
     $reps[$code]['customers'] += (int) $r['n'];
     if ($reps[$code]['name'] === '' && $r['name'] !== '') {
         $reps[$code]['name'] = $r['name'];
@@ -410,7 +420,13 @@ foreach (db()->query('SELECT code, email FROM sales_reps') as $r) {
         $reps[$r['code']]['email'] = (string) $r['email'];
     }
 }
-uasort($reps, fn($a, $b) => [$a['email'] === '', -$a['customers']] <=> [$b['email'] === '', -$b['customers']]);
+foreach ($reps as &$rep) {
+    if ($rep['email'] === '' && $rep['active']) {
+        $rep['email'] = $rep['erp_email'];
+    }
+}
+unset($rep);
+uasort($reps, fn($a, $b) => [!$a['active'], $a['email'] === '', -$a['customers']] <=> [!$b['active'], $b['email'] === '', -$b['customers']]);
 $orderNotify = setting('order_notify');
 
 $lastImport = db()->query('SELECT * FROM imports ORDER BY id DESC LIMIT 1')->fetch();
@@ -461,7 +477,8 @@ site_header('admin', $access, $user);
   <section class="customer-panel admin-panel">
     <h2>Avisos de pedido</h2>
     <p>Cuando un cliente envía un pedido, llega a <?= e((string) config('order_email', '') ?: 'la dirección de pedidos de config.php') ?>, al <strong>comercial del cliente</strong> (campo COMER de su ficha) y a los emails de «Copia de todos los pedidos». El email incluye el stock actual de cada línea y el nivel de servicio.
-      Puedes poner varios emails separados por comas. Si un comercial no tiene email, su pedido llega igualmente a los demás.</p>
+      Puedes poner varios emails separados por comas. Si un comercial no tiene email, su pedido llega igualmente a los demás.
+      <?php if ($erpReps): ?>Solo salen los comerciales de la ficha de comerciales del ERP (TCOMER) que tienen clientes. El email que viene del ERP no se usa hasta que pulsas Guardar.<?php endif ?></p>
     <form method="post" class="admin-form admin-user-form" style="display:grid">
       <?= csrf_field() ?><input type="hidden" name="action" value="save_order_mail">
       <label>Copia de todos los pedidos<input class="input" name="order_notify" value="<?= e($orderNotify) ?>" placeholder="yolanda@danbel.es"></label>
@@ -469,10 +486,10 @@ site_header('admin', $access, $user);
         <thead><tr><th>Código</th><th>Comercial</th><th>Clientes</th><th>Email</th></tr></thead>
         <tbody>
         <?php foreach ($reps as $r): ?>
-          <tr><td><?= e($r['code']) ?></td><td><?= e($r['name'] ?: '—') ?></td><td><?= (int) $r['customers'] ?></td>
+          <tr><td><?= e($r['code']) ?></td><td><?= e($r['name'] ?: '—') ?><?= $r['active'] ? '' : ' <small>(inactivo en el ERP)</small>' ?></td><td><?= (int) $r['customers'] ?></td>
             <td><input class="input" type="text" name="rep[<?= e($r['code']) ?>]" value="<?= e($r['email']) ?>" placeholder="email del comercial"></td></tr>
         <?php endforeach ?>
-        <?php if (!$reps): ?><tr><td colspan="4">No hay comerciales: vuelve a importar TCLIENT.DBF para cargarlos.</td></tr><?php endif ?>
+        <?php if (!$reps): ?><tr><td colspan="4">No hay comerciales: vuelve a importar TCLIENT.DBF (y TCOMER.DBF) para cargarlos.</td></tr><?php endif ?>
         </tbody>
       </table></div>
       <button type="submit" class="btn">Guardar destinatarios</button>

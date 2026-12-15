@@ -6,7 +6,7 @@ require_once __DIR__ . '/dbf.php';
 
 const ERP_TABLES = ['families' => 'TFAMILIES.DBF', 'products' => 'TMATPR.DBF', 'discounts' => 'TTARIFCLI.DBF'];
 /** Tablas opcionales: si no se suben, se conservan los datos ya cargados. */
-const ERP_OPTIONAL_TABLES = ['customers' => 'TCLIENT.DBF', 'subfamilies' => 'TSUBFAM.DBF', 'stock' => 'TSTOCKJOAN.DBF'];
+const ERP_OPTIONAL_TABLES = ['customers' => 'TCLIENT.DBF', 'subfamilies' => 'TSUBFAM.DBF', 'stock' => 'TSTOCKJOAN.DBF', 'reps' => 'TCOMER.DBF'];
 
 /** Busca las tablas (sin distinguir mayúsculas) en una carpeta. */
 function find_erp_tables(string $dir): array
@@ -148,6 +148,10 @@ function import_erp(PDO $db, array $tables, string $imageDir): array
         }
         insert_rows($db, 'discounts', ['customer_code', 'family', 'dto'], $rows);
         $customers = count(array_unique(array_column($rows, 0)));
+        if (isset($tables['reps'])) {
+            $db->exec('DELETE FROM erp_reps');
+            insert_rows($db, 'erp_reps', ['code', 'name', 'email', 'active'], read_reps($tables['reps']));
+        }
         if ($stockRows) {
             $db->exec('DELETE FROM stock');
             $stockData = [];
@@ -165,6 +169,22 @@ function import_erp(PDO $db, array $tables, string $imageDir): array
     }
 
     return ['families' => count($families), 'products' => count($products), 'customers' => $customers, 'stock' => count($stockRows)];
+}
+
+/** Comerciales de TCOMER.DBF: código, nombre, email y si está activo (ACT). */
+function read_reps(string $path): array
+{
+    $rows = [];
+    foreach ((new DbfReader($path))->rows() as $r) {
+        $code = trim((string) ($r['CODI'] ?? ''));
+        if ($code === '') {
+            continue;
+        }
+        $email = strtolower(trim((string) ($r['EMAIL'] ?? '')));
+        $rows[$code] = [substr($code, 0, 10), mb_substr(trim((string) ($r['DESCRICPIO'] ?? '')), 0, 100) ?: null,
+            $email !== '' ? mb_substr($email, 0, 255) : null, ($r['ACT'] ?? false) ? 1 : 0];
+    }
+    return array_values($rows);
 }
 
 /** Fichas de cliente de TCLIENT.DBF. La cuenta es IBAN + COMPTA1..4. */

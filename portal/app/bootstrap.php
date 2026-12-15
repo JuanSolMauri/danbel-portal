@@ -45,6 +45,13 @@ function db(): PDO
             code VARCHAR(10) NOT NULL PRIMARY KEY,
             email VARCHAR(255) NULL
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci');
+        // Ficha de comerciales del ERP (TCOMER.DBF), se sustituye en cada importación.
+        $pdo->exec('CREATE TABLE IF NOT EXISTS erp_reps (
+            code VARCHAR(10) NOT NULL PRIMARY KEY,
+            name VARCHAR(100) NULL,
+            email VARCHAR(255) NULL,
+            active TINYINT(1) NOT NULL DEFAULT 0
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci');
         $pdo->exec('CREATE TABLE IF NOT EXISTS settings (
             name VARCHAR(50) NOT NULL PRIMARY KEY,
             value TEXT NULL
