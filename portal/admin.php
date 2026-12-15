@@ -368,6 +368,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $bad[] = 'copia de todos los pedidos';
             }
             save_setting('order_notify', implode(', ', $extraOk));
+            $hidden = array_values(array_unique(array_filter(array_map('trim', preg_split('/[\s,;]+/', (string) ($_POST['hidden_reps'] ?? '')) ?: []), 'strlen')));
+            save_setting('hidden_reps', implode(', ', $hidden));
             $save = db()->prepare('INSERT INTO sales_reps (code, email) VALUES (?, ?) ON DUPLICATE KEY UPDATE email = VALUES(email)');
             foreach ((array) ($_POST['rep'] ?? []) as $code => $raw) {
                 $raw = (string) $raw;
@@ -376,6 +378,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $bad[] = 'comercial ' . $code;
                 }
                 $save->execute([substr((string) $code, 0, 10), $ok ? implode(', ', $ok) : null]);
+            }
+            // Los comerciales ocultos no reciben pedidos.
+            if ($hidden) {
+                db()->prepare('UPDATE sales_reps SET email = NULL WHERE code IN (' . implode(',', array_fill(0, count($hidden), '?')) . ')')->execute($hidden);
             }
             if ($bad) {
                 throw new RuntimeException('Guardado, pero se han descartado emails no válidos en: ' . implode(', ', $bad) . '.');
@@ -401,11 +407,14 @@ $erpReps = [];
 foreach (db()->query('SELECT code, name, email, active FROM erp_reps') as $r) {
     $erpReps[(string) $r['code']] = $r;
 }
+// Comerciales ocultos (no salen en la lista ni reciben pedidos), editables en Avisos de pedido.
+$hiddenReps = setting('hidden_reps', '110, 21, 84, 303, 83, 285, 108, 277, 28, 22, 70, 98, 82, 35, 30, 103');
+$hiddenSet = array_flip(array_filter(array_map('trim', preg_split('/[\s,;]+/', $hiddenReps) ?: []), 'strlen'));
 $reps = [];
 foreach (db()->query("SELECT sales_rep_code AS code, COALESCE(sales_rep, '') AS name, COUNT(*) AS n FROM customers
     WHERE sales_rep_code IS NOT NULL AND sales_rep_code <> '' GROUP BY sales_rep_code, sales_rep ORDER BY n DESC") as $r) {
     $code = (string) $r['code'];
-    if ($erpReps && !isset($erpReps[$code])) {
+    if (($erpReps && !isset($erpReps[$code])) || isset($hiddenSet[$code])) {
         continue;
     }
     $reps[$code] ??= ['code' => $code, 'name' => (string) ($erpReps[$code]['name'] ?? ''), 'customers' => 0, 'email' => '',
@@ -482,6 +491,7 @@ site_header('admin', $access, $user);
     <form method="post" class="admin-form admin-user-form" style="display:grid">
       <?= csrf_field() ?><input type="hidden" name="action" value="save_order_mail">
       <label>Copia de todos los pedidos<input class="input" name="order_notify" value="<?= e($orderNotify) ?>" placeholder="yolanda@danbel.es"></label>
+      <label>Comerciales ocultos (códigos separados por comas: no salen en la lista ni reciben pedidos)<input class="input" name="hidden_reps" value="<?= e($hiddenReps) ?>"></label>
       <div class="customer-tariff-table"><table class="admin-users">
         <thead><tr><th>Código</th><th>Comercial</th><th>Clientes</th><th>Email</th></tr></thead>
         <tbody>
