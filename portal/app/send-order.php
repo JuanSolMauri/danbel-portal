@@ -3,6 +3,7 @@
 declare(strict_types=1);
 require __DIR__ . '/bootstrap.php';
 require_once __DIR__ . '/catalog.php';
+require_once __DIR__ . '/xlsx.php';
 
 header('Content-Type: application/json; charset=utf-8');
 
@@ -73,6 +74,8 @@ foreach ($stmt->fetchAll() as $p) {
         'ean'         => $p['ean'] ?? '',
         'name'        => $p['name'],
         'type'        => $tester ? 'T' : 'P',
+        'tariff'      => $tester ? (float) $p['pvp'] : $base,
+        'discount'    => $tester ? 0.0 : ($outlet ? 40.0 : $discount),
         'net'         => $net,
         'qty'         => $qty,
         'total'       => $round($net * $qty),
@@ -120,9 +123,15 @@ $label = 'Cliente ' . ($customer ?? 'Admin') . ($name !== '' ? " · {$name}" : '
 $repLine = $record !== null && ($record['sales_rep'] ?? '') !== '' ? "Comercial: {$record['sales_rep']}" : '';
 $date  = date('Y-m-d');
 
-$attachData = order_csv($lines, $sums, $notes, $label, $service);
-$attachMime = 'text/csv; charset=UTF-8';
-$fname      = 'pedido-' . ($customer ?? 'admin') . '-' . $date . '.csv';
+if (xlsx_available()) {
+    $attachData = order_xlsx($lines, $sums, $notes, $label, $service, $repLine);
+    $attachMime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+    $fname      = 'pedido-' . ($customer ?? 'admin') . '-' . $date . '.xlsx';
+} else {
+    $attachData = order_csv($lines, $sums, $notes, $label, $service);
+    $attachMime = 'text/csv; charset=UTF-8';
+    $fname      = 'pedido-' . ($customer ?? 'admin') . '-' . $date . '.csv';
+}
 
 $subject  = '=?UTF-8?B?' . base64_encode("Pedido Danbel · {$label}") . '?=';
 $boundary = 'DBL' . md5(uniqid('', true));
@@ -197,6 +206,68 @@ function service_summary(array $s): string
     $pct = number_format($s['service_pct'], 1, ',', '.');
     return "NIVEL DE SERVICIO (stock actual): {$pct}% · {$s['units_served']} de {$s['units_ordered']} unidades disponibles · "
         . "{$s['lines_full']} de {$s['lines']} líneas completas";
+}
+
+/**
+ * Pedido en Excel (.xlsx). Columnas en el mismo orden que el CSV que usa Danbel:
+ * Código · EAN · Descripción · Tarifa · Dto · Precio neto · Uds. · Total · Stock · Servibles · Faltan · Tipo · Marca
+ */
+function order_xlsx(array $lines, array $sums, string $notes, string $label, array $service, string $repLine): string
+{
+    $H = fn(string $t) => ['v' => $t, 's' => 2];
+    $E = fn(float $v) => ['v' => $v, 's' => 3];
+
+    $rows   = [];
+    $rows[] = [['v' => "PEDIDO DANBEL · {$label}", 's' => 6]];
+    $rows[] = [$repLine !== '' ? $repLine . ' · Fecha: ' . date('d/m/Y') : 'Fecha: ' . date('d/m/Y')];
+    $rows[] = [['v' => service_summary($service), 's' => 1]];
+    $rows[] = [];
+    $header = ['Código', 'EAN', 'Descripción', 'Tarifa', 'Dto', 'Precio neto', 'Uds.', 'Total', 'Stock', 'Servibles', 'Faltan', 'Tipo', 'Marca'];
+    $rows[] = array_map($H, $header);
+    $headerRow = count($rows);
+
+    foreach ($lines as $l) {
+        $rows[] = [
+            (string) $l['code'],
+            (string) $l['ean'],
+            (string) $l['name'],
+            $E((float) $l['tariff']),
+            ['v' => (float) $l['discount'], 's' => 4],
+            $E((float) $l['net']),
+            (int) $l['qty'],
+            $E((float) $l['total']),
+            (int) $l['stock'],
+            (int) $l['served'],
+            (int) ($l['qty'] - $l['served']),
+            $l['type'] === 'T' ? 'Tester' : 'Producto',
+            (string) $l['family_name'],
+        ];
+    }
+    $lastLine = count($rows);
+
+    $rows[] = [];
+    $totals = [['Productos', $sums['products_sum']], ['Testers', $sums['testers_sum']]];
+    if ($sums['free'] > 0) $totals[] = ['Rappel gratuito testers', -$sums['free']];
+    if ($sums['dto1'] > 0) $totals[] = ["Dto. {$sums['dto1']}%", -$sums['d1']];
+    if ($sums['dto2'] > 0) $totals[] = ["Dto. {$sums['dto2']}%", -$sums['d2']];
+    foreach ($totals as [$tLabel, $tVal]) {
+        $rows[] = ['', '', '', '', '', '', ['v' => $tLabel, 's' => 7], $E((float) $tVal)];
+    }
+    $rows[] = ['', '', '', '', '', '', ['v' => 'TOTAL (sin IVA)', 's' => 7], ['v' => (float) $sums['total'], 's' => 5]];
+
+    if ($notes !== '') {
+        $rows[] = [];
+        $rows[] = [['v' => 'Observaciones', 's' => 1], $notes];
+    }
+    $rows[] = [];
+    $rows[] = ['IVA y transporte según condiciones comerciales acordadas.'];
+
+    $widths = [16, 15, 46, 11, 7, 12, 7, 12, 8, 10, 8, 10, 22];
+    return xlsx_build($rows, $widths, [
+        'sheet'      => 'Pedido',
+        'freeze_row' => $headerRow,
+        'autofilter' => 'A' . $headerRow . ':M' . max($headerRow, $lastLine),
+    ]);
 }
 
 function order_csv(array $lines, array $sums, string $notes, string $label, array $service): string
