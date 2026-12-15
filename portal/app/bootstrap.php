@@ -39,6 +39,16 @@ function db(): PDO
         try { $pdo->exec('ALTER TABLE customers ADD COLUMN blocked TINYINT(1) NOT NULL DEFAULT 0'); } catch (Throwable $e) {}
         try { $pdo->exec('ALTER TABLE users ADD COLUMN must_change TINYINT(1) NOT NULL DEFAULT 0'); } catch (Throwable $e) {}
         try { $pdo->exec('ALTER TABLE users ADD COLUMN last_login TIMESTAMP NULL'); } catch (Throwable $e) {}
+        try { $pdo->exec('ALTER TABLE customers ADD COLUMN sales_rep_code VARCHAR(10) NULL'); } catch (Throwable $e) {}
+        // Email de cada comercial (código COMER de TCLIENT) y ajustes editables desde Administración.
+        $pdo->exec('CREATE TABLE IF NOT EXISTS sales_reps (
+            code VARCHAR(10) NOT NULL PRIMARY KEY,
+            email VARCHAR(255) NULL
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci');
+        $pdo->exec('CREATE TABLE IF NOT EXISTS settings (
+            name VARCHAR(50) NOT NULL PRIMARY KEY,
+            value TEXT NULL
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci');
         $pdo->exec('CREATE TABLE IF NOT EXISTS password_resets (
             token_hash CHAR(64) NOT NULL PRIMARY KEY,
             customer_code INT NOT NULL,
@@ -251,4 +261,34 @@ function resolve_access(array $user): array
     $preview = $admin && preg_match('/^\d{1,6}$/', $requested) ? $requested : null;
     $customer = $admin ? $preview : ($user['customer_code'] !== null ? (string) $user['customer_code'] : null);
     return ['admin' => $admin, 'preview' => $preview, 'customer' => $customer];
+}
+
+/** Ajuste guardado desde Administración (tabla settings). */
+function setting(string $name, string $default = ''): string
+{
+    $stmt = db()->prepare('SELECT value FROM settings WHERE name = ?');
+    $stmt->execute([$name]);
+    $v = $stmt->fetchColumn();
+    return $v === false || $v === null ? $default : (string) $v;
+}
+
+function save_setting(string $name, string $value): void
+{
+    db()->prepare('INSERT INTO settings (name, value) VALUES (?, ?) ON DUPLICATE KEY UPDATE value = VALUES(value)')->execute([$name, $value]);
+}
+
+/**
+ * Lista de emails separados por coma, punto y coma o espacios. Devuelve solo los válidos.
+ * @return string[]
+ */
+function parse_emails(string $raw): array
+{
+    $out = [];
+    foreach (preg_split('/[\s,;]+/', $raw) ?: [] as $m) {
+        $m = strtolower(trim($m));
+        if ($m !== '' && filter_var($m, FILTER_VALIDATE_EMAIL)) {
+            $out[$m] = $m;
+        }
+    }
+    return array_values($out);
 }
