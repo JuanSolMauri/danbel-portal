@@ -6,7 +6,7 @@ require_once __DIR__ . '/dbf.php';
 
 const ERP_TABLES = ['families' => 'TFAMILIES.DBF', 'products' => 'TMATPR.DBF', 'discounts' => 'TTARIFCLI.DBF'];
 /** Tablas opcionales: si no se suben, se conservan los datos ya cargados. */
-const ERP_OPTIONAL_TABLES = ['customers' => 'TCLIENT.DBF', 'subfamilies' => 'TSUBFAM.DBF', 'stock' => 'TSTOCKJOAN.DBF'];
+const ERP_OPTIONAL_TABLES = ['customers' => 'TCLIENT.DBF', 'subfamilies' => 'TSUBFAM.DBF', 'stock' => 'TSTOCKJOAN.DBF', 'reps' => 'TCOMER.DBF'];
 
 /** Busca las tablas (sin distinguir mayúsculas) en una carpeta. */
 function find_erp_tables(string $dir): array
@@ -14,7 +14,9 @@ function find_erp_tables(string $dir): array
     $found = [];
     foreach (scandir($dir) ?: [] as $entry) {
         foreach (ERP_TABLES + ERP_OPTIONAL_TABLES as $key => $name) {
-            if (strtoupper($entry) === $name) {
+            // Si hay dos ficheros con el mismo nombre (p. ej. TMATPR.DBF y tmatpr.DBF), se usa el más reciente.
+            if (strtoupper($entry) === $name
+                && (!isset($found[$key]) || filemtime($dir . '/' . $entry) > filemtime($found[$key]))) {
                 $found[$key] = $dir . '/' . $entry;
             }
         }
@@ -135,7 +137,7 @@ function import_erp(PDO $db, array $tables, string $imageDir): array
         $db->exec('DELETE FROM discounts');
         if (isset($tables['customers'])) {
             $db->exec('DELETE FROM customers');
-            insert_rows($db, 'customers', ['code', 'fiscal_name', 'trade_name', 'address', 'postcode', 'city', 'province', 'nif', 'phone', 'email', 'account', 'vat', 'req', 'sales_rep', 'dto1', 'dto2', 'blocked'], read_customers($tables['customers']));
+            insert_rows($db, 'customers', ['code', 'fiscal_name', 'trade_name', 'address', 'postcode', 'city', 'province', 'nif', 'phone', 'email', 'account', 'vat', 'req', 'sales_rep', 'dto1', 'dto2', 'blocked', 'sales_rep_code'], read_customers($tables['customers']));
         }
         insert_rows($db, 'families', ['code', 'name'], array_map(fn($code, $f) => [$code, $f['name']], array_keys($families), array_values($families)));
         insert_rows($db, 'products', ['code', 'family', 'line_name', 'name', 'ean', 'pvp', 'base_price', 'image', 'tester', 'obsolete', 'ordre'], array_values($products));
@@ -146,6 +148,10 @@ function import_erp(PDO $db, array $tables, string $imageDir): array
         }
         insert_rows($db, 'discounts', ['customer_code', 'family', 'dto'], $rows);
         $customers = count(array_unique(array_column($rows, 0)));
+        if (isset($tables['reps'])) {
+            $db->exec('DELETE FROM erp_reps');
+            insert_rows($db, 'erp_reps', ['code', 'name', 'email', 'active'], read_reps($tables['reps']));
+        }
         if ($stockRows) {
             $db->exec('DELETE FROM stock');
             $stockData = [];
@@ -165,6 +171,22 @@ function import_erp(PDO $db, array $tables, string $imageDir): array
     return ['families' => count($families), 'products' => count($products), 'customers' => $customers, 'stock' => count($stockRows)];
 }
 
+/** Comerciales de TCOMER.DBF: código, nombre, email y si está activo (ACT). */
+function read_reps(string $path): array
+{
+    $rows = [];
+    foreach ((new DbfReader($path))->rows() as $r) {
+        $code = trim((string) ($r['CODI'] ?? ''));
+        if ($code === '') {
+            continue;
+        }
+        $email = strtolower(trim((string) ($r['EMAIL'] ?? '')));
+        $rows[$code] = [substr($code, 0, 10), mb_substr(trim((string) ($r['DESCRICPIO'] ?? '')), 0, 100) ?: null,
+            $email !== '' ? mb_substr($email, 0, 255) : null, ($r['ACT'] ?? false) ? 1 : 0];
+    }
+    return array_values($rows);
+}
+
 /** Fichas de cliente de TCLIENT.DBF. La cuenta es IBAN + COMPTA1..4. */
 function read_customers(string $path): array
 {
@@ -181,6 +203,7 @@ function read_customers(string $path): array
             $account ?: null, $r['IVA'], $r['REQ'], $text($r['NOMCOME']), (float) ($r['DTO1'] ?? 0), (float) ($r['DTO2'] ?? 0),
             // Sin acceso al portal: inactivo (ACT=.F.) o bloqueado (BLOQ=.T.) en el ERP.
             (!($r['ACT'] ?? true) || ($r['BLOQ'] ?? false)) ? 1 : 0,
+            $text($r['COMER'] ?? ''),
         ];
     }
     return array_values($rows);
@@ -310,6 +333,7 @@ function import_erp_mysql(PDO $db, PDO $erp, string $imageDir): array
                 $account ?: null, $r['IVA'] ?? null, $r['REQ'] ?? null, $text($r['NOMCOME'] ?? ''),
                 (float) ($r['DTO1'] ?? 0), (float) ($r['DTO2'] ?? 0),
                 (!$boolVal($r['ACT'] ?? true) || $boolVal($r['BLOQ'] ?? false)) ? 1 : 0,
+                $text($r['COMER'] ?? ''),
             ];
         }
     } catch (Throwable $e) {
@@ -324,7 +348,7 @@ function import_erp_mysql(PDO $db, PDO $erp, string $imageDir): array
         $db->exec('DELETE FROM discounts');
         if ($customerRows) {
             $db->exec('DELETE FROM customers');
-            insert_rows($db, 'customers', ['code', 'fiscal_name', 'trade_name', 'address', 'postcode', 'city', 'province', 'nif', 'phone', 'email', 'account', 'vat', 'req', 'sales_rep', 'dto1', 'dto2', 'blocked'], array_values($customerRows));
+            insert_rows($db, 'customers', ['code', 'fiscal_name', 'trade_name', 'address', 'postcode', 'city', 'province', 'nif', 'phone', 'email', 'account', 'vat', 'req', 'sales_rep', 'dto1', 'dto2', 'blocked', 'sales_rep_code'], array_values($customerRows));
         }
         insert_rows($db, 'families', ['code', 'name'], array_map(fn($code, $f) => [$code, $f['name']], array_keys($families), array_values($families)));
         insert_rows($db, 'products', ['code', 'family', 'line_name', 'name', 'ean', 'pvp', 'base_price', 'image', 'tester', 'obsolete', 'ordre'], array_values($products));

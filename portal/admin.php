@@ -204,13 +204,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             } finally {
                 remove_dir($dir);
             }
-        } elseif ($action === 'import_erp_mysql') {
-            $erp = db_erp();
-            if (!$erp) {
-                throw new RuntimeException('La conexión al ERP (erp_db) no está configurada en config.php.');
-            }
-            $r = import_erp_mysql(db(), $erp, __DIR__ . '/img/products');
-            $message = "Datos actualizados desde la BD ERP: {$r['families']} familias, {$r['products']} artículos y {$r['customers']} clientes con descuento.";
         } elseif ($action === 'save_user') {
             $login = strtolower(trim((string) ($_POST['login'] ?? '')));
             $role = ($_POST['role'] ?? '') === 'admin' ? 'admin' : 'customer';
@@ -367,6 +360,33 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $parts[] = count($errors) . ' error' . (count($errors) !== 1 ? 'es' : '');
             }
             $message = $parts ? implode('; ', $parts) . '.' : 'El ZIP no contenía imágenes (jpg, png o webp).';
+        } elseif ($action === 'save_order_mail') {
+            $bad = [];
+            $extra = (string) ($_POST['order_notify'] ?? '');
+            $extraOk = parse_emails($extra);
+            if (trim($extra) !== '' && count($extraOk) !== count(array_filter(preg_split('/[\s,;]+/', $extra) ?: []))) {
+                $bad[] = 'copia de todos los pedidos';
+            }
+            save_setting('order_notify', implode(', ', $extraOk));
+            $hidden = array_values(array_unique(array_filter(array_map('trim', preg_split('/[\s,;]+/', (string) ($_POST['hidden_reps'] ?? '')) ?: []), 'strlen')));
+            save_setting('hidden_reps', implode(', ', $hidden));
+            $save = db()->prepare('INSERT INTO sales_reps (code, email) VALUES (?, ?) ON DUPLICATE KEY UPDATE email = VALUES(email)');
+            foreach ((array) ($_POST['rep'] ?? []) as $code => $raw) {
+                $raw = (string) $raw;
+                $ok = parse_emails($raw);
+                if (trim($raw) !== '' && !$ok) {
+                    $bad[] = 'comercial ' . $code;
+                }
+                $save->execute([substr((string) $code, 0, 10), $ok ? implode(', ', $ok) : null]);
+            }
+            // Los comerciales ocultos no reciben pedidos.
+            if ($hidden) {
+                db()->prepare('UPDATE sales_reps SET email = NULL WHERE code IN (' . implode(',', array_fill(0, count($hidden), '?')) . ')')->execute($hidden);
+            }
+            if ($bad) {
+                throw new RuntimeException('Guardado, pero se han descartado emails no válidos en: ' . implode(', ', $bad) . '.');
+            }
+            $message = 'Destinatarios de los pedidos guardados.';
         } elseif ($action === 'delete_user') {
             $id = (int) ($_POST['id'] ?? 0);
             if ($id === (int) $user['id']) {
@@ -379,6 +399,44 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $error = $e instanceof RuntimeException ? $e->getMessage() : 'Error: ' . $e->getMessage();
     }
 }
+
+// Comerciales de las fichas de cliente (COMER de TCLIENT) con el nombre más usado y su email.
+// Si se ha importado TCOMER.DBF, solo salen los que están en la ficha de comerciales del ERP,
+// con su nombre de TCOMER y, si aún no tienen email en la web, el email del ERP ya puesto.
+$erpReps = [];
+foreach (db()->query('SELECT code, name, email, active FROM erp_reps') as $r) {
+    $erpReps[(string) $r['code']] = $r;
+}
+// Comerciales ocultos (no salen en la lista ni reciben pedidos), editables en Avisos de pedido.
+$hiddenReps = setting('hidden_reps', '110, 21, 84, 303, 83, 285, 108, 277, 28, 22, 70, 98, 82, 35, 30, 103');
+$hiddenSet = array_flip(array_filter(array_map('trim', preg_split('/[\s,;]+/', $hiddenReps) ?: []), 'strlen'));
+$reps = [];
+foreach (db()->query("SELECT sales_rep_code AS code, COALESCE(sales_rep, '') AS name, COUNT(*) AS n FROM customers
+    WHERE sales_rep_code IS NOT NULL AND sales_rep_code <> '' GROUP BY sales_rep_code, sales_rep ORDER BY n DESC") as $r) {
+    $code = (string) $r['code'];
+    if (($erpReps && !isset($erpReps[$code])) || isset($hiddenSet[$code])) {
+        continue;
+    }
+    $reps[$code] ??= ['code' => $code, 'name' => (string) ($erpReps[$code]['name'] ?? ''), 'customers' => 0, 'email' => '',
+        'erp_email' => (string) ($erpReps[$code]['email'] ?? ''), 'active' => (bool) ($erpReps[$code]['active'] ?? true)];
+    $reps[$code]['customers'] += (int) $r['n'];
+    if ($reps[$code]['name'] === '' && $r['name'] !== '') {
+        $reps[$code]['name'] = $r['name'];
+    }
+}
+foreach (db()->query('SELECT code, email FROM sales_reps') as $r) {
+    if (isset($reps[$r['code']])) {
+        $reps[$r['code']]['email'] = (string) $r['email'];
+    }
+}
+foreach ($reps as &$rep) {
+    if ($rep['email'] === '' && $rep['active']) {
+        $rep['email'] = $rep['erp_email'];
+    }
+}
+unset($rep);
+uasort($reps, fn($a, $b) => [!$a['active'], $a['email'] === '', -$a['customers']] <=> [!$b['active'], $b['email'] === '', -$b['customers']]);
+$orderNotify = setting('order_notify');
 
 $lastImport = db()->query('SELECT * FROM imports ORDER BY id DESC LIMIT 1')->fetch();
 $users = db()->query('SELECT u.id, u.login, u.role, u.customer_code, u.created_at, u.last_login, u.must_change, c.blocked
@@ -404,33 +462,6 @@ site_header('admin', $access, $user);
     </form>
   </section>
 
-  <?php if (config('erp_db')): ?>
-  <section class="customer-panel admin-panel">
-    <h2>Importar desde BD ERP</h2>
-    <p>Lee los artículos, familias y descuentos directamente de la base de datos del ERP. No hace falta subir ningún fichero DBF.</p>
-    <?php
-        $erp = db_erp();
-        if ($erp) {
-            try {
-                $nFam  = (int) $erp->query('SELECT COUNT(*) FROM TFAMILIES')->fetchColumn();
-                $nArt  = (int) $erp->query('SELECT COUNT(*) FROM TMATPR')->fetchColumn();
-                $nDesc = (int) $erp->query('SELECT COUNT(*) FROM TTARIFCLI')->fetchColumn();
-                echo '<p class="muted">BD ERP conectada · TFAMILIES: ' . $nFam . ' filas, TMATPR: ' . $nArt . ' filas, TTARIFCLI: ' . $nDesc . ' filas.</p>';
-            } catch (Throwable $ex) {
-                echo '<p class="notice notice-error">' . e('Error al consultar el ERP: ' . $ex->getMessage()) . '</p>';
-            }
-        } else {
-            $erpErr = $GLOBALS['_db_erp_error'] ?? 'Contraseña o datos de conexión incorrectos.';
-            echo '<p class="notice notice-error">' . e('No se ha podido conectar a la BD del ERP: ' . $erpErr) . '</p>';
-        }
-    ?>
-    <form method="post" class="admin-form">
-      <?= csrf_field() ?><input type="hidden" name="action" value="import_erp_mysql">
-      <button type="submit" class="btn">Importar datos del ERP</button>
-    </form>
-  </section>
-  <?php endif ?>
-
   <section class="customer-panel admin-panel">
     <h2>Actualizar stock</h2>
     <p>Sube el fichero de stock en <strong>.xlsx</strong> o <strong>.csv</strong>. Debe tener la columna <code>STOCK</code> y al menos una columna de referencia: <code>CODI</code> (código de artículo) o <code>EAN</code> (código de barras). Si hay ambas, se usa CODI. El stock se actualiza artículo a artículo; los no incluidos conservan su stock anterior.</p>
@@ -449,6 +480,29 @@ site_header('admin', $access, $user);
       <?= csrf_field() ?><input type="hidden" name="action" value="upload_photos">
       <input type="file" name="fotos" accept=".zip" required>
       <button type="submit" class="btn">Subir fotos</button>
+    </form>
+  </section>
+
+  <section class="customer-panel admin-panel">
+    <h2>Avisos de pedido</h2>
+    <p>Cuando un cliente envía un pedido, llega a <?= e((string) config('order_email', '') ?: 'la dirección de pedidos de config.php') ?>, al <strong>comercial del cliente</strong> (campo COMER de su ficha) y a los emails de «Copia de todos los pedidos». El email incluye el stock actual de cada línea y el nivel de servicio.
+      Puedes poner varios emails separados por comas. Si un comercial no tiene email, su pedido llega igualmente a los demás.
+      <?php if ($erpReps): ?>Solo salen los comerciales de la ficha de comerciales del ERP (TCOMER) que tienen clientes. El email que viene del ERP no se usa hasta que pulsas Guardar.<?php endif ?></p>
+    <form method="post" class="admin-form admin-user-form" style="display:grid">
+      <?= csrf_field() ?><input type="hidden" name="action" value="save_order_mail">
+      <label>Copia de todos los pedidos<input class="input" name="order_notify" value="<?= e($orderNotify) ?>" placeholder="yolanda@danbel.es"></label>
+      <label>Comerciales ocultos (códigos separados por comas: no salen en la lista ni reciben pedidos)<input class="input" name="hidden_reps" value="<?= e($hiddenReps) ?>"></label>
+      <div class="customer-tariff-table"><table class="admin-users">
+        <thead><tr><th>Código</th><th>Comercial</th><th>Clientes</th><th>Email</th></tr></thead>
+        <tbody>
+        <?php foreach ($reps as $r): ?>
+          <tr><td><?= e($r['code']) ?></td><td><?= e($r['name'] ?: '—') ?><?= $r['active'] ? '' : ' <small>(inactivo en el ERP)</small>' ?></td><td><?= (int) $r['customers'] ?></td>
+            <td><input class="input" type="text" name="rep[<?= e($r['code']) ?>]" value="<?= e($r['email']) ?>" placeholder="email del comercial"></td></tr>
+        <?php endforeach ?>
+        <?php if (!$reps): ?><tr><td colspan="4">No hay comerciales: vuelve a importar TCLIENT.DBF (y TCOMER.DBF) para cargarlos.</td></tr><?php endif ?>
+        </tbody>
+      </table></div>
+      <button type="submit" class="btn">Guardar destinatarios</button>
     </form>
   </section>
 

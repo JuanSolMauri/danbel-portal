@@ -78,3 +78,4 @@ a.brand{text-decoration:none}a.brand[hidden],[hidden]{display:none!important}
 .checkout-brand-row td{background:#e8edf2;font-size:11px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:#667488;padding:8px 10px}.order-table .num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
 .access-state .login-help a{display:inline;background:none;color:#254f7d;padding:0;text-decoration:underline;border-radius:0}
 a.btn{text-decoration:none}
+.sergio-section.is-novelty{border:3px solid #b8892f;box-shadow:0 0 0 4px #f3e6c8}.sergio-section.is-novelty .sergio-section-heading{background:#9a7542}.sergio-section.is-novelty .sergio-section-heading span{color:#fff3dc}.novelty-badge{display:inline-block;background:#fff;color:#9a7542!important;font:700 11px Arial,sans-serif;letter-spacing:.12em;padding:4px 8px;border-radius:3px;vertical-align:middle;margin-right:6px}
